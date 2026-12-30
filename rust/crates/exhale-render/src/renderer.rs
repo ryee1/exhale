@@ -205,7 +205,11 @@ fn frame_uniforms(
     height:           u32,
     max_circle_scale: f32,
 ) -> OverlayUniforms {
-    let u = OverlayUniforms::from_state(state, settings, width, height, max_circle_scale);
+    // In Window mode, keep the circle fitted strictly inside the resizable
+    // viewport (90% of the shorter edge, 5% breathing margin on all sides)
+    // so it never clips when the window is sized small or non-widescreen.
+    let circle_scale = if window { 0.90 } else { max_circle_scale };
+    let u = OverlayUniforms::from_state(state, settings, width, height, circle_scale);
     if window { u.at_full_strength() } else { u }
 }
 
@@ -404,6 +408,14 @@ mod tests {
         // Zero is the shader's "draw nothing", and a window still draws
         s.overlay_opacity = 0.0;
         assert_eq!(frame(true, &s).overlay_opacity, 1.0);
+    }
+
+    #[test]
+    fn a_window_fits_circle_inside_the_viewport() {
+        use exhale_core::settings::Settings;
+        let s = Settings::default();
+        assert!((frame(true, &s).max_circle_scale - 0.90).abs() < 1e-6);
+        assert!((frame(false, &s).max_circle_scale - (4.0 / 3.0)).abs() < 1e-6);
     }
 
     #[test]

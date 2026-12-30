@@ -126,46 +126,39 @@ fn ripple_color() -> vec4<f32> {
 fn gradient_circle(base: vec4<f32>, pixel: vec2<f32>) -> vec4<f32> {
     let center   = u.viewport_size * 0.5;
     let min_dim  = min(u.viewport_size.x, u.viewport_size.y);
-    let prog_sq  = u.progress * u.progress;
-    let radius   = max((min_dim * prog_sq * u.max_circle_scale) * 0.5, 0.001);
-    let dist    = length(pixel - center);
+    let radius   = max((min_dim * u.progress * u.max_circle_scale) * 0.5, 0.001);
+    let dist     = length(pixel - center);
 
-    // Same wallpaper-bleed fix as `gradient_rectangle`: hold base.rgb
-    // constant and fade only alpha so transparent zones at the gradient's
-    // endpoints don't reveal a dark wallpaper as a perceived "ring."
-    // Smoothstep softens the visual falloff
+    // Hold base.rgb constant and fade only alpha so transparent zones at
+    // the gradient's edges never introduce dark banding.
     if u.gradient_mode == 1u { // Inner: center invisible -> outer edge fully base
         let t = smoothstep(0.0, 1.0, clamp01(dist / radius));
         return vec4<f32>(base.rgb, base.a * t);
     }
 
-    // On: radial bell, peaks at the half-radius mark, falls off symmetrically
+    // On: soft glowing orb strictly inside ext_r (rich body, feathered outer edge)
     let ext_r = radius * max(u.circle_gradient_scale, 1.0);
     let r01   = clamp01(dist / ext_r);
-    let dist_from_mid = abs(r01 - 0.5) * 2.0;
-    let t     = smoothstep(0.0, 1.0, 1.0 - dist_from_mid);
+    let t     = 1.0 - smoothstep(0.55, 1.0, r01);
     return vec4<f32>(base.rgb, base.a * t);
 }
 
 fn gradient_rectangle(base: vec4<f32>, pixel: vec2<f32>, rect_h: f32) -> vec4<f32> {
     let y01 = clamp01(pixel.y / max(rect_h, 1.0));
 
-    // Both modes fade the base color's alpha instead of lerping toward bg's
-    // RGB. With the default `background_color = [0,0,0,0]`, lerping toward bg
-    // produces (rgb=0, low alpha) at the rectangle's edges, which composites
-    // over dark wallpapers (Tahoe's new desktop visuals) as visible
-    // black bands at the top + bottom of the shape. Holding base.rgb constant
-    // and fading only alpha keeps any wallpaper bleed-through harmonious
-    // with the base hue. Smoothstep softens the falloff so the transition
-    // isn't a perceptual band even on darker wallpapers
+    // Hold base.rgb constant and fade only alpha (rather than lerping toward
+    // clear background RGB) so dark wallpapers never show dark bands at the
+    // gradient edges.
     if u.gradient_mode == 1u { // Inner: bottom invisible -> top fully base
         let t = smoothstep(0.0, 1.0, y01);
         return vec4<f32>(base.rgb, base.a * t);
     }
 
-    // On: bell-shaped alpha, peaks in the middle, falls off symmetrically
-    let dist = abs(y01 - 0.5) * 2.0;   // 0 at middle, 1 at top/bottom edges
-    let t    = smoothstep(0.0, 1.0, 1.0 - dist);
+    // On: soft-feathered fill strictly inside 0..rect_h so the moving top edge
+    // is visible from second 0 of exhale without any 2x off-screen stall
+    let bottom = smoothstep(0.0, 0.22, y01);
+    let top    = 1.0 - smoothstep(0.68, 1.0, y01);
+    let t      = bottom * top;
     return vec4<f32>(base.rgb, base.a * t);
 }
 
@@ -375,9 +368,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let center    = u.viewport_size * 0.5;
     let min_dim   = min(u.viewport_size.x, u.viewport_size.y);
-    let prog_sq   = u.progress * u.progress;
-    let inner_r   = max((min_dim * prog_sq * u.max_circle_scale) * 0.5, 0.0);
-    // "On" gradient doubles the visible circle radius (matches Swift gradientScale=2 * bakedSize)
+    let inner_r   = max((min_dim * u.progress * u.max_circle_scale) * 0.5, 0.0);
     let visible_r = inner_r * max(u.circle_gradient_scale, 1.0);
 
     if length(pixel - center) <= visible_r {
