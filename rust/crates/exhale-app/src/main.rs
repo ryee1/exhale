@@ -8,6 +8,7 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app_icon;
+mod audio;
 mod bootstrap;
 mod placement;
 #[cfg(feature = "global-hotkeys")]
@@ -28,7 +29,7 @@ use std::{
 use anyhow::Result;
 use exhale_core::{
     controller::{BreathingController, PhaseEnd, PhaseObserver},
-    poison::RwLockPoisonExt,
+    poison::{MutexPoisonExt, RwLockPoisonExt},
     session_log::{self, SessionLog, Value},
     settings::{Settings, SettingsDiff, ShortcutAction},
     settings_manager::{file_label, SettingsManager},
@@ -60,6 +61,7 @@ enum AppEvent {
     ShowSettings,
     StartAnimation,
     StopAnimation,
+    ToggleSound,
     ResetDefaults,
     #[cfg(feature = "global-hotkeys")]
     ResetDefaultsWithConfirm,
@@ -91,6 +93,7 @@ fn event_for(action: ShortcutAction) -> AppEvent {
     match action {
         ShortcutAction::Start       => AppEvent::StartAnimation,
         ShortcutAction::Stop        => AppEvent::StopAnimation,
+        ShortcutAction::ToggleSound => AppEvent::ToggleSound,
         ShortcutAction::Reset       => AppEvent::ResetDefaults,
         ShortcutAction::Quit        => AppEvent::Quit,
         ShortcutAction::Preferences => AppEvent::ShowSettings,
@@ -326,6 +329,9 @@ struct App {
     // Breathing controller
     controller: Option<BreathingController>,
 
+    // Real-time escalating / de-escalating breathing tone synth
+    audio: Option<audio::AudioEngine>,
+
     // System tray
     _tray:    Option<tray_icon::TrayIcon>,
     tray_ids: Option<TrayMenuIds>,
@@ -373,6 +379,7 @@ impl App {
             #[cfg(target_os = "windows")]
             next_topmost_reassert: None,
             controller:       None,
+            audio:            None,
             _tray:            None,
             tray_ids:         None,
             #[cfg(feature = "global-hotkeys")]
@@ -491,6 +498,30 @@ impl App {
         for h in self.overlays.values() {
             h.set_animation_visible(on);
         }
+        self.sync_audio_from_settings();
+    }
+
+    fn sync_audio_from_settings(&self) {
+        if let Some(audio) = &self.audio {
+            let s = self.settings.read_or_recover();
+            let study_active = hides_pacing(&self.settings_manager.study_status());
+            let state = self.breathing_state.as_ref().and_then(|slot| *slot.lock_or_recover());
+            let playing = !study_active && s.sound_enabled && s.is_animating && !s.is_paused;
+            audio.shared.update(state, playing, s.sound_volume);
+        }
+    }
+
+    fn do_toggle_sound(&mut self) {
+        if hides_pacing(&self.settings_manager.study_status()) {
+            return;
+        }
+        let mut s = self.settings.write_or_recover();
+        s.sound_enabled = !s.sound_enabled;
+        self.settings_manager.mark_dirty();
+        self.update_tray_state(&s);
+        drop(s);
+        self.sync_audio_from_settings();
+        self.request_settings_redraw();
     }
 
     /// Whether the study can't run, so Start has to do nothing
@@ -547,6 +578,7 @@ impl App {
                 .set_enabled(!s.is_animating && !self.study_broken());
             // Stop enabled when animating or paused (matches Swift AppDelegate)
             ids.top_item(ShortcutAction::Stop).set_enabled(s.is_animating || s.is_paused);
+            ids.refresh_sound_label(s.sound_enabled, &s.keyboard_shortcuts);
         }
     }
 
@@ -596,6 +628,7 @@ impl App {
         self.settings_manager.mark_dirty();
         self.update_tray_state(&s);
         drop(s);
+        self.sync_audio_from_settings();
         // `reset_preserving_runtime_state` also clears the
         // `keyboard_shortcuts` block back to its per-action default
         // (None for everything except Preferences -> ⌃⇧,).  Without
@@ -683,6 +716,8 @@ impl App {
         // on each MenuItem is cheap and doesn't flash the icon
         if let Some(tray_ids) = &self.tray_ids {
             tray_ids.refresh_labels(&shortcuts);
+            let sound_enabled = self.settings.read_or_recover().sound_enabled;
+            tray_ids.refresh_sound_label(sound_enabled, &shortcuts);
         }
     }
 
@@ -1100,16 +1135,39 @@ impl ApplicationHandler<AppEvent> for App {
                 ]);
             }) as PhaseObserver
         });
+        // ── Audio engine (non-fatal if no output device is available) ─────────
+        let audio_shared = match audio::AudioEngine::start() {
+            Ok(engine) => {
+                let shared = Arc::clone(&engine.shared);
+                self.audio = Some(engine);
+                Some(shared)
+            }
+            Err(e) => {
+                log::warn!("audio engine unavailable: {e}");
+                None
+            }
+        };
+        let settings_for_audio = Arc::clone(&self.settings);
+        let state_for_audio = Arc::clone(&breathing_state);
+        let study_hides_audio = hides_pacing(&self.settings_manager.study_status());
+
         self.controller = Some(BreathingController::start(
             Arc::clone(&self.settings),
             breathing_state,
             Arc::new(move || {
+                if let Some(audio) = &audio_shared {
+                    let s = settings_for_audio.read_or_recover();
+                    let snap = *state_for_audio.lock_or_recover();
+                    let playing = !study_hides_audio && s.sound_enabled && s.is_animating && !s.is_paused;
+                    audio.update(snap, playing, s.sound_volume);
+                }
                 for tx in senders_for_cb.read_or_recover().iter() {
                     tx.send_frame();
                 }
             }),
             on_phase_end,
         ));
+        self.sync_audio_from_settings();
         // The app always comes up animating (`load_or_default` forces
         // it), and the log has to say so: every later `animation_stop`
         // needs a start to pair with, or a reader can't tell a stopped
@@ -1212,6 +1270,7 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::ShowSettings   => self.toggle_settings(event_loop),
             AppEvent::StartAnimation => self.do_start(),
             AppEvent::StopAnimation  => self.do_stop(),
+            AppEvent::ToggleSound    => self.do_toggle_sound(),
             AppEvent::ResetDefaults  => self.do_reset(event_loop),
             #[cfg(feature = "global-hotkeys")]
             AppEvent::ResetDefaultsWithConfirm => self.do_reset_with_confirm(event_loop),
@@ -1346,8 +1405,11 @@ impl ApplicationHandler<AppEvent> for App {
 
                         // Reschedule timers if relevant settings changed
                         self.timers.reschedule_for(&diff, &settings);
-                        if diff.auto_stop_changed || diff.animating_changed {
+                        if diff.auto_stop_changed || diff.animating_changed || diff.sound_changed {
                             self.update_tray_state(&settings);
+                        }
+                        if diff.sound_changed || diff.animating_changed || diff.paused_changed {
+                            self.sync_audio_from_settings();
                         }
                         // Display changed: swap the animation windows for
                         // the new mode before the steps below act on
@@ -1537,6 +1599,7 @@ impl ApplicationHandler<AppEvent> for App {
     /// Dock's get an `app_stop` line and a settings flush.  The flag keeps a
     /// second call from writing a second line
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.audio = None;
         shut_down(
             &mut self.shut_down,
             self.session_log.as_deref(),

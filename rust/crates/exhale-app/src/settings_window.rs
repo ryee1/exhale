@@ -1886,6 +1886,43 @@ fn settings_ui(
                 }
             });
 
+            // ── Sound (warm harmonica draw/blow chords) ──────────────────────
+            // Hidden while a study locks/blinds the participant's cues.
+            if !crate::hides_pacing(&study_status) {
+                section(ui, "Sound", |ui| {
+                    let sound_help = format!(
+                        "Warm harmonica-like chords swelling on inhale and releasing on exhale.{}",
+                        shortcut_tooltip_line(settings, ShortcutAction::ToggleSound),
+                    );
+                    let mut sound_enabled = settings.sound_enabled;
+                    if segmented_row_with_menu(
+                        ui,
+                        "Sound",
+                        &sound_help,
+                        picker_column_w,
+                        &mut sound_enabled,
+                        &[("Off", false), ("On", true)],
+                        |_seg_resp| {
+                            #[cfg(feature = "global-hotkeys")]
+                            shortcut_context_menu(
+                                _seg_resp, ShortcutAction::ToggleSound, settings,
+                                capturing_shortcut_for, &mut dirty, &mut rebind_hotkeys,
+                            );
+                        },
+                    ) {
+                        settings.sound_enabled = sound_enabled;
+                        dirty = true;
+                    }
+                    if pct_row(
+                        ui, "Volume (%)",
+                        "Volume of the breathing sound (mixes alongside your music and calls).",
+                        &mut settings.sound_volume,
+                    ) {
+                        dirty = true;
+                    }
+                });
+            }
+
             // ── Appearance ───────────────────────────────────────────────────
             if appearance_card(ui, settings, &study_status, overlay_available, picker_column_w) {
                 dirty = true;

@@ -64,6 +64,12 @@ pub struct Settings {
     /// Stop animation after this many minutes. 0 = off
     pub auto_stop_minutes: f64,
 
+    // ── Sound (warm harmonica draw/blow chords) ───────────────────────────────
+    /// Whether the continuous breath-pacing sound is active (default: muted)
+    pub sound_enabled: bool,
+    /// Sound volume fraction in [0.0, 1.0] (displayed as 0-100%)
+    pub sound_volume: f64,
+
     // ── State ─────────────────────────────────────────────────────────────────
     pub is_animating: bool,
     /// Pause holds the animation on the current frame without resetting position
@@ -221,21 +227,23 @@ fn human_key(code: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KeyboardShortcuts {
-    pub start:       Option<KeyboardShortcut>,
-    pub stop:        Option<KeyboardShortcut>,
-    pub reset:       Option<KeyboardShortcut>,
-    pub quit:        Option<KeyboardShortcut>,
-    pub preferences: Option<KeyboardShortcut>,
+    pub start:        Option<KeyboardShortcut>,
+    pub stop:         Option<KeyboardShortcut>,
+    pub toggle_sound: Option<KeyboardShortcut>,
+    pub reset:        Option<KeyboardShortcut>,
+    pub quit:         Option<KeyboardShortcut>,
+    pub preferences:  Option<KeyboardShortcut>,
 }
 
 impl Default for KeyboardShortcuts {
     fn default() -> Self {
         Self {
-            start:       None,
-            stop:        None,
-            reset:       None,
-            quit:        None,
-            preferences: Some(KeyboardShortcut::new(KBD_MOD_CTRL | KBD_MOD_SHIFT, "Comma")),
+            start:        None,
+            stop:         None,
+            toggle_sound: None,
+            reset:        None,
+            quit:         None,
+            preferences:  Some(KeyboardShortcut::new(KBD_MOD_CTRL | KBD_MOD_SHIFT, "Comma")),
         }
     }
 }
@@ -247,6 +255,7 @@ impl Default for KeyboardShortcuts {
 pub enum ShortcutAction {
     Start,
     Stop,
+    ToggleSound,
     Reset,
     Quit,
     Preferences,
@@ -257,6 +266,7 @@ impl ShortcutAction {
         match self {
             Self::Start       => "Start",
             Self::Stop        => "Stop",
+            Self::ToggleSound => "Mute / Unmute",
             Self::Reset       => "Reset",
             Self::Quit        => "Quit",
             Self::Preferences => "Preferences",
@@ -269,6 +279,7 @@ impl KeyboardShortcuts {
         match action {
             ShortcutAction::Start       => self.start.as_ref(),
             ShortcutAction::Stop        => self.stop.as_ref(),
+            ShortcutAction::ToggleSound => self.toggle_sound.as_ref(),
             ShortcutAction::Reset       => self.reset.as_ref(),
             ShortcutAction::Quit        => self.quit.as_ref(),
             ShortcutAction::Preferences => self.preferences.as_ref(),
@@ -277,11 +288,12 @@ impl KeyboardShortcuts {
 
     pub fn set(&mut self, action: ShortcutAction, sc: Option<KeyboardShortcut>) {
         match action {
-            ShortcutAction::Start       => self.start       = sc,
-            ShortcutAction::Stop        => self.stop        = sc,
-            ShortcutAction::Reset       => self.reset       = sc,
-            ShortcutAction::Quit        => self.quit        = sc,
-            ShortcutAction::Preferences => self.preferences = sc,
+            ShortcutAction::Start       => self.start        = sc,
+            ShortcutAction::Stop        => self.stop         = sc,
+            ShortcutAction::ToggleSound => self.toggle_sound = sc,
+            ShortcutAction::Reset       => self.reset        = sc,
+            ShortcutAction::Quit        => self.quit         = sc,
+            ShortcutAction::Preferences => self.preferences  = sc,
         }
     }
 
@@ -351,6 +363,9 @@ impl Default for Settings {
 
             reminder_interval_minutes: 0.0,
             auto_stop_minutes:         0.0,
+
+            sound_enabled: false,
+            sound_volume:  0.35,
 
             is_animating: true,
             is_paused:    false,
@@ -453,6 +468,7 @@ pub struct SettingsDiff {
     pub timing_changed:       bool,
     pub auto_stop_changed:    bool,
     pub reminder_changed:     bool,
+    pub sound_changed:        bool,
 }
 
 impl SettingsDiff {
@@ -495,6 +511,8 @@ impl SettingsDiff {
             timing_changed,
             auto_stop_changed:  (after.auto_stop_minutes        - before.auto_stop_minutes).abs()        > TIMING_EPS,
             reminder_changed:   (after.reminder_interval_minutes - before.reminder_interval_minutes).abs() > TIMING_EPS,
+            sound_changed:      after.sound_enabled != before.sound_enabled
+                || (after.sound_volume - before.sound_volume).abs() > 1e-4,
         }
     }
 
@@ -1239,5 +1257,26 @@ mod tests {
         s.reset_preserving_runtime_state();
         assert_eq!(s.inhale_duration, Settings::default().inhale_duration);
         assert!(s.study.is_none());
+    }
+
+    #[test]
+    fn older_settings_toml_without_sound_keys_defaults_muted() {
+        let s: Settings = toml::from_str("inhale_duration = 6.0").expect("deserialise");
+        assert!(!s.sound_enabled);
+        assert!((s.sound_volume - 0.35).abs() < 1e-6);
+        assert_eq!(s.keyboard_shortcuts.toggle_sound, None);
+    }
+
+    #[test]
+    fn sound_changes_do_not_trigger_visual_restart() {
+        let before = Settings::default();
+        let mut after = before.clone();
+        after.sound_enabled = true;
+        after.sound_volume = 0.6;
+        let diff = SettingsDiff::from(&before, &after);
+        assert!(diff.sound_changed);
+        assert!(!diff.visual_changed);
+        assert!(!diff.timing_changed);
+        assert!(!diff.should_restart_animation(&after));
     }
 }
