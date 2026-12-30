@@ -633,14 +633,17 @@ impl Settings {
         self.background_color[3].min(self.overlay_opacity)
     }
 
-    /// Rectangle scale factor: 2× when gradient is `On` (extends the fill above 100 %)
+    /// Rectangle scale factor: kept at 1.0 so the top edge always travels
+    /// 0% -> 100% of the viewport height across the full breath with no
+    /// off-screen pause at the start of exhale
     pub fn rectangle_scale(&self) -> f32 {
-        if self.color_fill_gradient == ColorFillGradient::On { 2.0 } else { 1.0 }
+        1.0
     }
 
-    /// Circle gradient scale: same factor as rectangle
+    /// Circle gradient scale: kept at 1.0 so the gradient feathers cleanly
+    /// inside the target radius without overflowing past the viewport
     pub fn circle_gradient_scale(&self) -> f32 {
-        if self.color_fill_gradient == ColorFillGradient::On { 2.0 } else { 1.0 }
+        1.0
     }
 }
 
@@ -884,9 +887,11 @@ mod tests {
     fn rectangle_scale_on_gradient() {
         let mut s = Settings::default();
         s.color_fill_gradient = ColorFillGradient::On;
-        assert_eq!(s.rectangle_scale(), 2.0);
+        assert_eq!(s.rectangle_scale(), 1.0);
+        assert_eq!(s.circle_gradient_scale(), 1.0);
         s.color_fill_gradient = ColorFillGradient::Off;
         assert_eq!(s.rectangle_scale(), 1.0);
+        assert_eq!(s.circle_gradient_scale(), 1.0);
     }
 
     #[test]
