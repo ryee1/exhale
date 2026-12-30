@@ -626,6 +626,18 @@ pub(super) fn segmented_row<T: Copy + PartialEq>(
     current:  &mut T,
     options:  &[(&str, T)],
 ) -> bool {
+    segmented_row_with_menu(ui, label, help, column_w, current, options, |_| {})
+}
+
+pub(super) fn segmented_row_with_menu<T: Copy + PartialEq>(
+    ui:             &mut egui::Ui,
+    label:          &str,
+    help:           &str,
+    column_w:       f32,
+    current:        &mut T,
+    options:        &[(&str, T)],
+    mut on_segment: impl FnMut(&egui::Response),
+) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -708,6 +720,7 @@ pub(super) fn segmented_row<T: Copy + PartialEq>(
                 // Interact first: gives us hover/press/click without drawing
                 let seg_id = ui.id().with("seg").with(i).with(*text);
                 let resp = ui.interact(seg_rect, seg_id, sense);
+                on_segment(&resp);
                 scroll_into_view_on_focus(&resp);
 
                 // Pill chrome (selected > pressed > hovered) drawn under text

@@ -58,6 +58,7 @@ egui-wgpu     = { workspace = true }
 tray-icon     = { workspace = true }
 global-hotkey = { workspace = true, optional = true }
 directories   = { workspace = true }
+cpal          = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # macOS uses native `UNUserNotifications` via objc2.  `notify-rust` is only

@@ -43,9 +43,10 @@ pub const RESEARCH_LABEL: &str = "Research";
 /// Every action a shortcut can bind, in the order the "Keyboard
 /// Shortcuts ▶" submenu lists them.  `hotkeys::register_hotkeys`
 /// registers them in this order too
-pub const ACTIONS: [ShortcutAction; 5] = [
+pub const ACTIONS: [ShortcutAction; 6] = [
     ShortcutAction::Start,
     ShortcutAction::Stop,
+    ShortcutAction::ToggleSound,
     ShortcutAction::Reset,
     ShortcutAction::Quit,
     ShortcutAction::Preferences,
@@ -57,7 +58,7 @@ pub struct TrayMenuIds {
     // when the user changes a shortcut, instead of rebuilding the
     // whole tray.  The Start and Stop entries are also the handles
     // for dynamic enable/disable
-    top:          [(ShortcutAction, MenuItem); 5],
+    top:          [(ShortcutAction, MenuItem); 6],
     // No binding is embedded in this one's label, so `refresh_labels`
     // never touches it
     pub research: MenuItem,
@@ -70,7 +71,7 @@ pub struct TrayMenuIds {
     // a tray rebuild.  Doesn't exist without the feature: a source
     // build is the only one that can ever register a binding
     #[cfg(feature = "global-hotkeys")]
-    kb:           [(ShortcutAction, MenuItem); 5],
+    kb:           [(ShortcutAction, MenuItem); 6],
 }
 
 impl TrayMenuIds {
@@ -108,6 +109,25 @@ impl TrayMenuIds {
         for (action, item) in &self.top { item.set_text(top_level_label(*action, shortcuts)); }
         for (action, item) in &self.kb  { item.set_text(submenu_label(*action, shortcuts)); }
     }
+
+    pub fn refresh_sound_label(&self, sound_enabled: bool, shortcuts: &KeyboardShortcuts) {
+        let base = if sound_enabled { "Mute Sound" } else { "Unmute Sound" };
+        #[cfg(feature = "global-hotkeys")]
+        let label = if hotkeys::shortcuts_available() {
+            match shortcuts.get(ShortcutAction::ToggleSound) {
+                Some(sc) => format!("{base}  ({})", sc.display()),
+                None     => base.to_string(),
+            }
+        } else {
+            base.to_string()
+        };
+        #[cfg(not(feature = "global-hotkeys"))]
+        let label = {
+            let _ = shortcuts;
+            base.to_string()
+        };
+        self.top_item(ShortcutAction::ToggleSound).set_text(label);
+    }
 }
 
 /// The action whose item in `items` carries `id`
@@ -142,6 +162,7 @@ fn top_label(action: ShortcutAction) -> &'static str {
     match action {
         ShortcutAction::Start       => "Start Animation",
         ShortcutAction::Stop        => "Stop Animation",
+        ShortcutAction::ToggleSound => "Unmute Sound",
         ShortcutAction::Reset       => "Reset to Defaults",
         ShortcutAction::Quit        => "Quit exhale",
         ShortcutAction::Preferences => "Preferences",
@@ -245,6 +266,7 @@ pub fn build_tray(
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(ids.top_item(ShortcutAction::Start))?;
     menu.append(ids.top_item(ShortcutAction::Stop))?;
+    menu.append(ids.top_item(ShortcutAction::ToggleSound))?;
     menu.append(ids.top_item(ShortcutAction::Reset))?;
     // No submenu on a Wayland session either: nothing can ever bind,
     // so don't show a menu that promises otherwise
